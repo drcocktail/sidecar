@@ -13,5 +13,5 @@
 !plans.json
 
 # Keep user_data directory but ignore its contents except the directory itself
-user_data/*
+user_data/
 !user_data/.gitkeep
