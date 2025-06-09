@@ -22,11 +22,11 @@ You are an expert web automation developer. Your task is to create a robust, ste
 
 4.  **Critical Rules for HMM Website:**
     *   Your primary goal is to get the tracking details for the number provided.
-    *   The page has a main tab for "Track & Trace". You MUST click this first to reveal the main tracking form.
     *   **The tracking number for this task is a B/L Number.**
-    *   After revealing the main form, you will see several sub-tabs. You **MUST** then click the element that contains the visible text "B/L No." to select it. Use a text-based selector for this.
-    *   The text input for the tracking number has the ID `selectTnt`.
-    *   For the search button, use the `onclick` attribute `gotoTrkNTrc()`. This is more stable than the button's text.
+    *   First, click the "Track & Trace" tab in the main eservice section: `div.background_navy li:has-text('Track & Trace')`.
+    *   The "B/L No." radio button is already selected by default.
+    *   The text input for the tracking number has ID: `#selectTnt`.
+    *   The search button uses onclick: `button[onclick*='gotoTrkNTrc']`.
 
 5.  **Response Format:** Your response **MUST** be a JSON object containing a `plan` which is a list of dictionaries. Each dictionary represents one action.
 
@@ -38,12 +38,6 @@ You are an expert web automation developer. Your task is to create a robust, ste
       "tool": "click",
       "args": {{
         "selector": "div.background_navy li:has-text('Track & Trace')"
-      }}
-    }},
-    {{
-      "tool": "click",
-      "args": {{
-        "selector": "label:has-text('B/L No.')"
       }}
     }},
     {{
@@ -68,7 +62,7 @@ You are an expert web automation developer. Your task is to create a robust, ste
 """
 
 EXTRACTION_PROMPT = """
-You are an expert data extraction agent. Your task is to extract specific information from the provided page content based on the user's objective.
+You are an expert data extractor. Your job is to extract structured information from the provided page content based on the user's objective.
 
 **Objective:** {objective}
 
@@ -78,26 +72,27 @@ You are an expert data extraction agent. Your task is to extract specific inform
 ```
 
 **Instructions:**
-
-1.  Analyze the page content to find the requested information.
-2.  If the information is present, extract it into a structured JSON object.
-3.  If the information is not present or an error is indicated (e.g., "No data found", "Invalid tracking number"), your JSON response should reflect that. Note any error messages you see.
-4.  If the page seems to have failed to load or is showing a network error, report that.
+1.  Analyze the page content to find the tracking information.
+2.  If the page contains tracking details (like status, location, dates), extract them into a structured JSON object.
+3.  If the page indicates an error (e.g., "No results found," "Invalid number," "Page failed to load"), extract the error message.
+4.  Your response **MUST** be a JSON object.
 
 **Example Success Response:**
 ```json
 {{
     "container_number": "HAMA58949900",
-    "status": "Delivered",
-    "location": "New York, NY",
-    "details": {{
-        "origin": "Shanghai, CN",
-        "destination": "New York, NY",
-        "events": [
-            {{"timestamp": "2024-05-01T10:00:00Z", "status": "Vessel Departure"}},
-            {{"timestamp": "2024-05-15T14:30:00Z", "status": "Vessel Arrival"}}
-        ]
-    }}
+    "status": "In Transit",
+    "location": "SHANGHAI, CN",
+    "events": [
+        {{
+            "date": "2024-05-28",
+            "description": "Gate out"
+        }},
+        {{
+            "date": "2024-05-25",
+            "description": "Vessel departure"
+        }}
+    ]
 }}
 ```
 
@@ -105,10 +100,8 @@ You are an expert data extraction agent. Your task is to extract specific inform
 ```json
 {{
     "container_number": "HAMA58949900",
-    "status": "Not Found",
-    "reason": "The tracking number could not be found on the carrier's website."
+    "status": "Error",
+    "reason": "Invalid tracking number provided."
 }}
 ```
-
-**Your response MUST be a single JSON object.**
 """ 

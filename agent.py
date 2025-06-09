@@ -3,6 +3,7 @@
 import os
 import json
 import logging
+import time
 from google import genai
 from langgraph.graph import StateGraph, END
 from typing import TypedDict, List, Dict, Any
@@ -93,6 +94,11 @@ class Agent:
             logging.error("Executor called with no plan.")
             return {"executed_plan": state.get("executed_plan", []) + ["No plan to execute."]}
 
+        # Add random delay to appear more human-like
+        import random
+        delay = random.uniform(1, 3)  # 1-3 second random delay
+        state["page"].wait_for_timeout(int(delay * 1000))
+
         action = state["plan"][0]
         remaining_plan = state["plan"][1:]
         
@@ -120,8 +126,8 @@ class Agent:
                 if not element:
                     raise ValueError(f"Could not find element with selector: {selector}")
                 element.fill(state["tracking_number"])
-                logging.info(f"Waiting for 10 seconds after typing...")
-                state["page"].wait_for_timeout(10000)
+                logging.info(f"Waiting for 3 seconds after typing...")
+                state["page"].wait_for_timeout(3000)
             elif tool == "click":
                 selector = args["selector"]
                 # Wait for the element to be visible before clicking
@@ -130,8 +136,69 @@ class Agent:
                 if not element:
                     raise ValueError(f"Could not find element with selector: {selector}")
                 element.click(force=True)
-                logging.info("Waiting for 10 seconds after click...")
-                state["page"].wait_for_timeout(10000)
+                logging.info("Waiting for 3 seconds after click...")
+                state["page"].wait_for_timeout(3000)
+                
+                # Special handling for search button click - wait for results page to load
+                if "tracktace button" in selector or "gotoTrkNTrc" in selector:
+                    logging.info("Search button clicked - implementing advanced results page handling...")
+                    
+                    # Set up response interception to handle redirects more gracefully
+                    def handle_response(response):
+                        if "search/index.do" in response.url:
+                            logging.info(f"Intercepted search response: {response.status} {response.url}")
+                    
+                    state["page"].on("response", handle_response)
+                    
+                    try:
+                        # Wait for the navigation to complete with multiple strategies
+                        logging.info("Strategy 1: Waiting for navigation...")
+                        state["page"].wait_for_load_state("domcontentloaded", timeout=30000)
+                        
+                        current_url = state["page"].url
+                        logging.info(f"Current URL after search: {current_url}")
+                        
+                        # Strategy 2: If we're still on the original page, wait longer
+                        if "search/index.do" not in current_url:
+                            logging.info("Strategy 2: Still on original page, waiting for redirect...")
+                            state["page"].wait_for_url("**/search/index.do**", timeout=30000)
+                            current_url = state["page"].url
+                            logging.info(f"Redirected to: {current_url}")
+                        
+                        # Strategy 3: Handle HTTP/HTTPS issues
+                        if current_url.startswith("http://"):
+                            logging.info("Strategy 3: Converting HTTP to HTTPS...")
+                            https_url = current_url.replace("http://", "https://")
+                            logging.info(f"Attempting HTTPS: {https_url}")
+                            try:
+                                state["page"].goto(https_url, wait_until="domcontentloaded", timeout=30000)
+                                logging.info("✅ HTTPS conversion successful")
+                            except Exception as https_error:
+                                logging.info(f"HTTPS failed, trying original HTTP: {https_error}")
+                                # Go back to the HTTP version
+                                state["page"].goto(current_url, wait_until="domcontentloaded", timeout=30000)
+                        
+                        # Strategy 4: Wait for actual content to load
+                        logging.info("Strategy 4: Waiting for content to stabilize...")
+                        state["page"].wait_for_timeout(8000)
+                        
+                        # Strategy 5: Check if page is actually loaded with content
+                        try:
+                            page_title = state["page"].title()
+                            logging.info(f"Results page title: '{page_title}'")
+                        except:
+                            logging.warning("Could not get page title - page might be unstable")
+                        
+                        logging.info("✅ Results page handling complete")
+                        
+                    except Exception as e:
+                        logging.warning(f"Results page handling failed: {e}")
+                        logging.info("Continuing with extraction attempt...")
+                    finally:
+                        try:
+                            state["page"].remove_listener("response", handle_response)
+                        except:
+                            pass
             elif tool == "extract":
                 logging.info("Next action is 'extract'. Moving to parser.")
                 return {
@@ -152,23 +219,89 @@ class Agent:
 
     def _results_parser_node(self, state: AgentState):
         logging.info("--- Extracting final data from the page ---")
-        try:
-            page_content = tools.get_page_content_summary(state["page"])
-            prompt = prompts.EXTRACTION_PROMPT.format(
-                objective=state["objective"], page_content=page_content
-            )
-            logging.info("Sending final page content to LLM for extraction. This may take a moment...")
-            response = self.client.models.generate_content(
-                model='gemini-2.5-flash-preview-05-20',
-                contents=prompt,
-                config={"response_mime_type": "application/json"}
-            )
-            final_data = json.loads(response.text)
-            logging.info(f"✅ Successfully extracted final data: {json.dumps(final_data, indent=2)}")
-            return {"final_data": final_data}
-        except Exception as e:
-            logging.error(f"Parser failed: {e}", exc_info=True)
-            return {"final_data": {"error": f"Failed to parse final data: {e}"}}
+        
+        # Try multiple extraction strategies
+        for strategy in range(1, 4):
+            try:
+                logging.info(f"🔍 Extraction Strategy {strategy}/3")
+                
+                # Get current URL and basic page info
+                try:
+                    current_url = state["page"].url
+                    logging.info(f"Current page URL: {current_url}")
+                except Exception as url_error:
+                    logging.warning(f"Could not get current URL: {url_error}")
+                    current_url = "unknown"
+                
+                # Strategy-specific handling
+                if strategy == 1:
+                    logging.info("Strategy 1: Direct content extraction")
+                    page_content = tools.get_page_content_summary(state["page"])
+                    
+                elif strategy == 2:
+                    logging.info("Strategy 2: Screenshot + content extraction")
+                    try:
+                        state["page"].screenshot(path=f"logs/results_strategy2_{int(time.time())}.png")
+                        logging.info("Screenshot saved for strategy 2")
+                    except:
+                        pass
+                    
+                    # Try to get raw HTML instead
+                    try:
+                        raw_html = state["page"].content()
+                        if len(raw_html) > 1000:  # If we have substantial content
+                            page_content = f"Raw HTML Content (length: {len(raw_html)}):\n{raw_html[:3000]}..."
+                        else:
+                            page_content = tools.get_page_content_summary(state["page"])
+                    except:
+                        page_content = "Could not extract page content"
+                        
+                elif strategy == 3:
+                    logging.info("Strategy 3: Force reload and extract")
+                    try:
+                        # Try one more reload with a different approach
+                        state["page"].goto(current_url, wait_until="networkidle", timeout=20000)
+                        state["page"].wait_for_timeout(3000)
+                        page_content = tools.get_page_content_summary(state["page"])
+                    except Exception as reload_error:
+                        logging.warning(f"Reload failed in strategy 3: {reload_error}")
+                        # Try to work with whatever we have
+                        try:
+                            page_content = state["page"].evaluate("() => document.body.innerText || 'No content'")
+                        except:
+                            page_content = "No content could be extracted"
+                
+                # Log what we extracted
+                logging.info(f"Strategy {strategy} content preview (first 300 chars): {page_content[:300]}")
+                
+                # If we have meaningful content, try to extract
+                if len(page_content.strip()) > 50:  # At least some meaningful content
+                    prompt = prompts.EXTRACTION_PROMPT.format(
+                        objective=state["objective"], page_content=page_content
+                    )
+                    logging.info(f"Strategy {strategy}: Sending to LLM for extraction...")
+                    response = self.client.models.generate_content(
+                        model='gemini-2.5-flash-preview-05-20',
+                        contents=prompt,
+                        config={"response_mime_type": "application/json"}
+                    )
+                    final_data = json.loads(response.text)
+                    logging.info(f"✅ Strategy {strategy} successful! Extracted: {json.dumps(final_data, indent=2)}")
+                    return {"final_data": final_data}
+                else:
+                    logging.warning(f"Strategy {strategy} failed - insufficient content: {len(page_content)} chars")
+                    
+            except Exception as e:
+                logging.warning(f"Strategy {strategy} failed: {e}")
+                if strategy == 3:  # Last strategy
+                    logging.error(f"All extraction strategies failed: {e}", exc_info=True)
+        
+        # If all strategies failed
+        return {"final_data": {
+            "container_number": state.get("tracking_number", "Unknown"),
+            "status": "Error", 
+            "reason": "All extraction strategies failed - results page could not be processed"
+        }}
 
     def _should_execute(self, state: AgentState):
         if state.get("plan"):
