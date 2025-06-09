@@ -33,7 +33,9 @@ class WebAutomationChatbot:
             return  # Already set up
             
         self.playwright = sync_playwright().__enter__()
-        user_data_dir = f"/tmp/playwright_chrome_data_{int(time.time())}"
+        import tempfile
+        temp_dir = tempfile.gettempdir()
+        user_data_dir = os.path.join(temp_dir, f"playwright_chrome_data_{int(time.time())}")
         
         # Optimized browser settings for speed
         self.context = self.playwright.chromium.launch_persistent_context(
