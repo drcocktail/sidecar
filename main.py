@@ -1,183 +1,271 @@
-# main.py
-import os
+# main.py - CLI Chat Interface for Shipment Tracking Agent
+
 import logging
-from playwright.sync_api import sync_playwright, Page, expect
-from agent import create_agent
-from dotenv import load_dotenv
-import re
+import sys
 import json
+import importlib.util
+from datetime import datetime
+from playwright.sync_api import sync_playwright
 
-load_dotenv()
+# Load Enhanced Agent from agent.py file
+def load_enhanced_agent():
+    """Load the Enhanced Agent module from agent.py file"""
+    spec = importlib.util.spec_from_file_location("enhanced_agent", "agent.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-# --- Constants ---
-START_URLS = [
-    "https://www.hmm21.com/company.do"
-]
-OBJECTIVE = "Find the tracking details for the HMM container 'HAMA58949900'."
-MAX_ATTEMPTS = 1
-
+# --- Configuration ---
+# Enhanced Agent handles site selection internally, starting with carrier-agnostic sites
 LOG_LEVEL = logging.INFO
 # ---
 
-def main():
-    """
-    Main function to run the web automation agent.
-    It will now try each URL in START_URLS until it finds a result.
-    """
-    logging.basicConfig(level=LOG_LEVEL, format='%(asctime)s - %(levelname)s - %(message)s')
-
-    try:
-        agent = create_agent()
-    except ValueError as e:
-        logging.critical(e)
-        return
-
-    with sync_playwright() as p:
-        import time, random
-        # Use Chrome with aggressive anti-detection measures
-        user_data_dir = f"/tmp/playwright_chrome_data_{int(time.time())}"
+class ShipmentTrackingCLI:
+    def __init__(self):
+        self.setup_logging()
+        self.browser = None
+        self.page = None
+        # Load and initialize Enhanced Agent
+        agent_module = load_enhanced_agent()
+        self.agent = agent_module.create_agent()
+        self.session_history = []
         
-        context = p.chromium.launch_persistent_context(
-            user_data_dir,
-            headless=True,
-            ignore_https_errors=True,
-            ignore_default_args=["--enable-automation", "--enable-blink-features=AutomationControlled"],
-            args=[
-                "--disable-http2",
-                "--disable-quic", 
-                "--disable-dev-shm-usage",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--disable-web-security",
-                "--disable-features=VizDisplayCompositor",
-                "--disable-extensions",
-                "--disable-plugins",
-                "--disable-images", 
-                "--disable-javascript-harmony-shipping",
-                "--disable-ipc-flooding-protection",
-                "--disable-background-networking",
-                "--disable-background-timer-throttling",
-                "--disable-renderer-backgrounding",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-client-side-phishing-detection",
-                "--disable-component-extensions-with-background-pages",
-                "--disable-default-apps",
-                "--disable-hang-monitor",
-                "--disable-prompt-on-repost",
-                "--disable-sync",
-                "--metrics-recording-only",
-                "--no-first-run",
-                "--safebrowsing-disable-auto-update",
-                "--password-store=basic",
-                "--use-mock-keychain",
-                "--disable-blink-features=AutomationControlled",
-                "--disable-features=TranslateUI",
-                "--disable-field-trial-config",
-                "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            ],
-            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            viewport={"width": 1366, "height": 768},
-            locale="en-US",
-            timezone_id="America/New_York",
-            extra_http_headers={
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-                "Accept-Encoding": "gzip, deflate, br",
-                "Cache-Control": "no-cache",
-                "Pragma": "no-cache",
-                "Sec-CH-UA": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-                "Sec-CH-UA-Mobile": "?0",
-                "Sec-CH-UA-Platform": '"macOS"',
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "none",
-                "Sec-Fetch-User": "?1",
-                "Upgrade-Insecure-Requests": "1",
-            },
+    def setup_logging(self):
+        """Configures logging for the application."""
+        logging.basicConfig(
+            level=LOG_LEVEL,
+            format='%(asctime)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S'
         )
-        page = context.new_page()
-        page.set_default_timeout(180000)
         
-        # Add stealth JavaScript to mask automation
-        page.add_init_script("""
-        // Remove webdriver property
-        Object.defineProperty(navigator, 'webdriver', {
-            get: () => undefined,
-        });
+    def initialize_browser(self):
+        """Initialize the browser and page."""
+        if not self.browser:
+            self.playwright = sync_playwright().start()
+            self.browser = self.playwright.chromium.launch(headless=False)
+            self.page = self.browser.new_page(ignore_https_errors=True)
+            self.page.set_default_timeout(60000)
+            print("🌐 Browser initialized successfully!")
+            
+    def close_browser(self):
+        """Close the browser and cleanup."""
+        if self.browser and self.browser.is_connected():
+            self.browser.close()
+            self.playwright.stop()
+            self.browser = None
+            self.page = None
+            print("🔒 Browser closed.")
+            
+    def print_banner(self):
+        """Print the CLI banner."""
+        print("\n" + "="*60)
+        print("🚢 SHIPMENT TRACKING AGENT - CLI INTERFACE")
+        print("="*60)
+        print("Welcome to the AI-powered shipment tracking system!")
+        print("Now powered by Enhanced Agent with multi-site fallback and loop detection!")
+        print("\nCommands:")
+        print("  • Type your tracking request (e.g., 'Track HMM container HMMU2048983')")
+        print("  • 'history' - View session history")
+        print("  • 'clear' - Clear session history")
+        print("  • 'exit' or 'quit' - Exit the application")
+        print("  • 'help' - Show this help message")
+        print("="*60 + "\n")
         
-        // Mock plugins
-        Object.defineProperty(navigator, 'plugins', {
-            get: () => [1, 2, 3, 4, 5],
-        });
+    def print_help(self):
+        """Print help information."""
+        print("\n📋 HELP - How to use the Shipment Tracking Agent:")
+        print("\n🔍 Tracking Examples:")
+        print("  • 'Track HMM container HMMU2048983'")
+        print("  • 'Find tracking details for booking number ABC123'")
+        print("  • 'Check status of Maersk shipment MEDU1234567'")
+        print("  • 'Track Evergreen container EGHU9876543'")
+        print("\n⚙️  Commands:")
+        print("  • 'history' - View all tracking requests from this session")
+        print("  • 'clear' - Clear the session history")
+        print("  • 'status' - Check browser connection status")
+        print("  • 'exit' or 'quit' - Close the application")
+        print("\n💡 Tips:")
+        print("  • Be specific about the carrier when known (HMM, Maersk, etc.)")
+        print("  • Include the full tracking number or booking reference")
+        print("  • The agent will automatically navigate to the appropriate website")
+        print()
         
-        // Mock languages
-        Object.defineProperty(navigator, 'languages', {
-            get: () => ['en-US', 'en'],
-        });
+    def save_to_history(self, question: str, result: dict):
+        """Save interaction to session history."""
+        entry = {
+            "timestamp": datetime.now().isoformat(),
+            "question": question,
+            "result": result,
+            "extracted_data": result.get('tracking_data', {}),
+            "success": result.get('success', False)
+        }
+        self.session_history.append(entry)
         
-        // Mock chrome
-        window.chrome = {
-            runtime: {},
-        };
+    def print_history(self):
+        """Print session history."""
+        if not self.session_history:
+            print("📝 No tracking requests in this session yet.")
+            return
+            
+        print(f"\n📝 SESSION HISTORY ({len(self.session_history)} requests):")
+        print("-" * 50)
         
-        // Mock permissions
-        const originalQuery = window.navigator.permissions.query;
-        window.navigator.permissions.query = (parameters) => (
-            parameters.name === 'notifications' ?
-                Promise.resolve({ state: Notification.permission }) :
-                originalQuery(parameters)
-        );
-        """)
-
-        final_result = None
-        for i, start_url in enumerate(START_URLS):
-            try:
-                logging.info(f"▶️ Starting Attempt #{i+1} at URL: {start_url}")
-                # Add initial random delay to avoid looking like a bot
-                initial_delay = random.uniform(2, 5)
-                logging.info(f"Waiting {initial_delay:.1f} seconds before navigation...")
-                time.sleep(initial_delay)
-                
-                # Retry navigation with exponential backoff
-                max_retries = 3
-                for retry in range(max_retries):
-                    try:
-                        page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
-                        logging.info("✅ Navigation successful")
-                        break
-                    except Exception as nav_error:
-                        if retry < max_retries - 1:
-                            retry_delay = (2 ** retry) * random.uniform(1, 2)
-                            logging.warning(f"Navigation failed (attempt {retry + 1}/{max_retries}): {nav_error}")
-                            logging.info(f"Retrying in {retry_delay:.1f} seconds...")
-                            time.sleep(retry_delay)
-                        else:
-                            raise nav_error
-                
-                # The agent's run method will now signal completion or failure
-                result = agent.run(page, OBJECTIVE)
-                
-                # Check for a valid, non-error result
-                if result and not result.get("error"):
-                    logging.info(f"✅ Success! Final Result Found on {start_url}:")
-                    logging.info(json.dumps(result, indent=2))
-                    final_result = result
-                    break # Exit the loop on success
-                else:
-                    logging.warning(f"❌ Attempt on {start_url} was a dud. Reason: {result.get('error', 'No details provided.')}")
-                    if i < len(START_URLS) - 1:
-                        logging.info(f"↪️ Backtracking to try next URL...")
+        for i, entry in enumerate(self.session_history, 1):
+            timestamp = datetime.fromisoformat(entry['timestamp']).strftime('%H:%M:%S')
+            status = "✅ Success" if entry['success'] else "❌ No data found"
+            
+            print(f"{i}. [{timestamp}] {status}")
+            print(f"   Q: {entry['question']}")
+            
+            if entry['extracted_data']:
+                print("   📦 Extracted data:")
+                for key, value in entry['extracted_data'].items():
+                    if len(str(value)) < 100:  # Only show shorter values
+                        print(f"      {key}: {value}")
+            print()
+            
+    def format_tracking_result(self, result: dict) -> str:
+        """Format the Enhanced Agent tracking result for display."""
+        # Handle errors first
+        if 'error' in result:
+            return f"❌ Error occurred: {result['error']}"
+            
+        # Check if tracking was successful
+        if not result.get('success', False):
+            sites_attempted = result.get('sites_attempted', [])
+            total_steps = result.get('total_steps', 0)
+            
+            output = "❌ No tracking data found.\n"
+            output += f"🌐 Sites attempted: {len(sites_attempted)}\n"
+            output += f"📊 Total steps executed: {total_steps}\n"
+            
+            if sites_attempted:
+                output += "\n🔗 Sites tried:\n"
+                for site in sites_attempted:
+                    output += f"   • {site}\n"
                     
-            except Exception as e:
-                logging.error(f"❌ An unrecoverable error occurred on {start_url}: {e}", exc_info=True)
-                page.screenshot(path=f"logs/error_screenshot_{i+1}.png")
-                if i < len(START_URLS) - 1:
-                    logging.info(f"↪️ Backtracking to try next URL...")
+            return output
+            
+        # Success case - extract tracking data
+        tracking_data = result.get('tracking_data', {})
+        sites_attempted = result.get('sites_attempted', [])
+        total_steps = result.get('total_steps', 0)
         
-        if not final_result:
-            logging.warning("💥 Agent failed to find the result on any of the provided paths.")
+        if not tracking_data:
+            return "✅ Task completed, but no specific tracking data was extracted."
+            
+        output = "✅ TRACKING DETAILS FOUND:\n"
+        output += "=" * 40 + "\n"
+        
+        # Show basic completion info
+        if tracking_data.get('status') == 'completed':
+            output += f"📋 Status: Task completed successfully\n"
+            output += f"🌐 Successful site: {tracking_data.get('site', 'Unknown')}\n"
+        
+        # Show execution stats
+        output += f"📊 Total steps: {total_steps}\n"
+        output += f"🔗 Sites attempted: {len(sites_attempted)}\n"
+        
+        # If there's additional tracking data, display it
+        if isinstance(tracking_data, dict) and len(tracking_data) > 2:
+            output += "\n📦 EXTRACTED DATA:\n"
+            for key, value in tracking_data.items():
+                if key not in ['status', 'site']:
+                    output += f"   {key.replace('_', ' ').title()}: {value}\n"
+        
+        return output.strip()
+        
+    def process_tracking_request(self, question: str) -> dict:
+        """Process a tracking request using Enhanced Agent."""
+        print(f"🔍 Processing: {question}")
+        print("🤖 Starting Enhanced Agent automation...")
+        
+        try:
+            # Initialize browser if needed
+            self.initialize_browser()
+            
+            # Run Enhanced Agent with the user's question as objective
+            # Enhanced Agent handles multi-site navigation internally
+            print("🚀 Enhanced Agent is working across multiple shipping sites...")
+            result = self.agent.run(self.page, question)
+            
+            return result
+            
+        except Exception as e:
+            logging.error(f"Error processing tracking request: {e}")
+            return {
+                'error': str(e),
+                'success': False,
+                'tracking_data': None,
+                'objective': question
+            }
+            
+    def run(self):
+        """Main CLI loop."""
+        self.print_banner()
+        
+        try:
+            while True:
+                try:
+                    # Get user input
+                    user_input = input("🚢 Ask me anything about shipment tracking: ").strip()
+                    
+                    if not user_input:
+                        continue
+                        
+                    # Handle commands
+                    if user_input.lower() in ['exit', 'quit']:
+                        print("👋 Goodbye! Closing browser and exiting...")
+                        break
+                        
+                    elif user_input.lower() == 'help':
+                        self.print_help()
+                        continue
+                        
+                    elif user_input.lower() == 'history':
+                        self.print_history()
+                        continue
+                        
+                    elif user_input.lower() == 'clear':
+                        self.session_history.clear()
+                        print("🗑️  Session history cleared.")
+                        continue
+                        
+                    elif user_input.lower() == 'status':
+                        browser_status = "Connected" if self.browser and self.browser.is_connected() else "Disconnected"
+                        print(f"🔗 Browser status: {browser_status}")
+                        continue
+                        
+                    # Process tracking request
+                    print("\n" + "-" * 50)
+                    result = self.process_tracking_request(user_input)
+                    
+                    # Display results
+                    print("\n" + "=" * 50)
+                    print("📋 RESULTS:")
+                    print("=" * 50)
+                    print(self.format_tracking_result(result))
+                    
+                    # Save to history
+                    self.save_to_history(user_input, result)
+                    
+                    print("\n" + "=" * 50 + "\n")
+                    
+                except KeyboardInterrupt:
+                    print("\n\n⚠️  Interrupted by user. Type 'exit' to quit properly.")
+                    continue
+                    
+        except Exception as e:
+            logging.error(f"Fatal error in CLI: {e}")
+            print(f"💥 Fatal error: {e}")
+            
+        finally:
+            self.close_browser()
 
-        context.close()
+def main():
+    """Main function to start the CLI interface."""
+    cli = ShipmentTrackingCLI()
+    cli.run()
 
 if __name__ == "__main__":
     main() 
