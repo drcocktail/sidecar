@@ -73,32 +73,42 @@ If you prefer manual setup:
    echo "GOOGLE_API_KEY=your_actual_key_here" > .env
    ```
 
-## 🚀 Run Script
+## 🚀 Usage
 
-### Quick Start (Default HMM Tracking)
+### Test Installation
 ```bash
-python main.py
+python test_installation.py  # Validate everything is working
 ```
 
-### Custom Website and Objective
+### Interactive Mode (Default)
 ```bash
+python main.py              # Interactive chatbot mode
+python main.py -i            # Explicit interactive mode
+python main.py -v            # Verbose logging
+```
+
+### CLI Mode
+```bash
+# Direct automation with URL and objective
 python main.py --url "https://seacargotracking.net" --objective "Track container HAMA58949900"
+
+# Domain-only URL (https:// added automatically)
+python main.py --url "hmm21.com" --objective "Track HAMA58949900"
+
+# Verbose output with raw JSON results
+python main.py -v --url "seacargotracking.net" --objective "Find container status for ABC123"
 ```
 
-### Interactive Mode
+### Example Objectives
 ```bash
-python main.py -i
-```
+# Container tracking
+python main.py --url "hmm21.com" --objective "Track container HAMA58949900"
 
-### Example Usage for HMM Booking ID
-```bash
-# The system will automatically:
-# 1. Navigate to the appropriate tracking website
-# 2. Generate an automation plan using AI
-# 3. Execute the plan to retrieve tracking data
-# 4. Store the successful plan for future use
+# General information extraction  
+python main.py --url "example.com" --objective "Find pricing information for premium plans"
 
-python main.py --objective "Track HMM booking HAMA58949900"
+# Multi-step automation
+python main.py --url "booking-site.com" --objective "Check availability for booking ID 12345"
 ```
 
 ## 📊 Output Verification

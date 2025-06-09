@@ -2,6 +2,7 @@
 import os
 import logging
 import sys
+import argparse
 from playwright.sync_api import sync_playwright, Page
 from agent import create_agent
 from dotenv import load_dotenv
@@ -9,28 +10,46 @@ import json
 import time
 import random
 import re
+import tempfile
 
 load_dotenv()
 
 class WebAutomationChatbot:
-    def __init__(self):
+    def __init__(self, verbose=False):
+        # Set up logging based on verbose flag
+        log_level = logging.DEBUG if verbose else logging.INFO
+        logging.basicConfig(
+            level=log_level,
+            format='%(asctime)s - %(levelname)s - %(message)s',
+            handlers=[
+                logging.FileHandler('automation.log'),
+                logging.StreamHandler(sys.stdout) if verbose else logging.NullHandler()
+            ]
+        )
+        
         self.playwright = None
         self.context = None
         self.page = None
         self.current_url = None
+        self.verbose = verbose
+        
         try:
             self.agent = create_agent()
-            # Optional: Log successful agent creation if logging is integrated here
-            # logging.info("AI agent initialized successfully.")
+            if verbose:
+                logging.info("AI agent initialized successfully.")
         except Exception as e:
             print(f"❌ Critical error: Failed to initialize the AI agent: {e}")
-            # logging.error(f"Failed to initialize AI agent: {e}", exc_info=True)
+            if verbose:
+                logging.error(f"Failed to initialize AI agent: {e}", exc_info=True)
             self.agent = None
         
     def setup_browser(self):
         """Initialize browser with optimized settings for speed"""
         if self.playwright:
             return  # Already set up
+            
+        if self.verbose:
+            print("🔧 Setting up browser...")
             
         self.playwright = sync_playwright().__enter__()
         import tempfile
@@ -68,13 +87,16 @@ class WebAutomationChatbot:
             },
         )
         self.page = self.context.new_page()
-        self.page.set_default_timeout(60000)  # Increased for stability
+        self.page.set_default_timeout(30000)  # 30 second timeout
         
         # Minimal stealth script for speed
         self.page.add_init_script("""
         Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
         Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
         """)
+        
+        if self.verbose:
+            print("✅ Browser setup complete")
 
     def extract_url_from_query(self, query):
         """Extract URL from natural language query"""
@@ -140,9 +162,59 @@ class WebAutomationChatbot:
         for key, value in result.items():
             if key not in ["error"]:
                 formatted_key = key.replace("_", " ").title()
-                response += f"**{formatted_key:}** {value}\n"
+                response += f"**{formatted_key}:** {value}\n"
         
         return response
+
+    def run_single_automation(self, url, objective):
+        """Run a single automation task with given URL and objective"""
+        if not self.agent:
+            return {"error": "AI agent not initialized"}
+        
+        # Validate inputs
+        if not url or not objective:
+            return {"error": "Both URL and objective are required"}
+        
+        # Ensure URL has protocol
+        if not url.startswith(('http://', 'https://')):
+            url = f"https://{url}"
+        
+        try:
+            self.setup_browser()
+            
+            if self.verbose:
+                print(f"🌐 Navigating to: {url}")
+                print(f"🎯 Objective: {objective}")
+            
+            # Navigate with timeout
+            start_time = time.time()
+            delay = random.uniform(0.5, 1)
+            time.sleep(delay)
+            
+            self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            self.current_url = url
+            
+            # Run the agent
+            if self.verbose:
+                print("🧠 Analyzing page and executing automation...")
+            
+            result = self.agent.run(self.page, objective)
+            
+            end_time = time.time()
+            duration = end_time - start_time
+            
+            if self.verbose:
+                print(f"⏱️  Completed in {duration:.1f} seconds")
+            
+            return result
+            
+        except Exception as e:
+            error_msg = f"Automation failed: {str(e)}"
+            if self.verbose:
+                logging.error(error_msg, exc_info=True)
+            return {"error": error_msg}
+        finally:
+            self.cleanup()
 
     def chat_loop(self):
         """Main chatbot conversation loop"""
@@ -150,18 +222,11 @@ class WebAutomationChatbot:
         print("=" * 60)
         print("I can help you extract information from websites!")
         print("Just tell me what you want to find and where to look.")
-        print("Type 'quit' or 'exit' to stop.\\n")
+        print("Type 'quit' or 'exit' to stop.\n")
 
         if not self.agent:
             print("❌ The AI agent could not be initialized. The chatbot cannot start.")
             return
-
-        # Agent initialization moved to __init__
-        # try:
-        #     self.agent = create_agent()
-        # except ValueError as e:
-        #     print(f"❌ Failed to initialize agent: {e}")
-        #     return
 
         while True:
             try:
@@ -186,41 +251,20 @@ class WebAutomationChatbot:
                     if not url:
                         continue
 
-                # Setup browser if needed
-                self.setup_browser()
+                # Run single automation
+                result = self.run_single_automation(url, query)
                 
-                print(f"🌐 Navigating to: {url}")
-                
-                # Navigate with minimal delay
-                start_time = time.time()
-                try:
-                    # Shorter initial delay for speed
-                    delay = random.uniform(0.5, 1)
-                    time.sleep(delay)
-                    
-                    self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    self.current_url = url
-                    
-                    # Run the agent
-                    print("🧠 Analyzing page and executing automation...")
-                    result = self.agent.run(self.page, query)
-                    
-                    end_time = time.time()
-                    duration = end_time - start_time
-                    
-                    # Format and display response
-                    response = self.format_response(result)
-                    print(f"\n🤖 Assistant: {response}")
-                    print(f"\n⏱️  Completed in {duration:.1f} seconds")
-                    
-                except Exception as e:
-                    print(f"❌ Error during automation: {e}")
+                # Format and display response
+                response = self.format_response(result)
+                print(f"\n🤖 Assistant: {response}")
                     
             except KeyboardInterrupt:
                 print("\n\n👋 Goodbye!")
                 break
             except Exception as e:
                 print(f"❌ Unexpected error: {e}")
+                if self.verbose:
+                    logging.error("Unexpected error in chat loop", exc_info=True)
                 
         # Cleanup
         self.cleanup()
@@ -232,32 +276,104 @@ class WebAutomationChatbot:
                 self.context.close()
             if self.playwright:
                 self.playwright.__exit__(None, None, None)
-        except:
-            pass
+        except Exception as e:
+            if self.verbose:
+                logging.warning(f"Cleanup warning: {e}")
+
+def validate_api_key():
+    """Validate that API key is configured"""
+    api_key = os.getenv("GOOGLE_API_KEY")
+    if not api_key or api_key == "your_gemini_api_key_here":
+        print("❌ Error: Google API key not configured")
+        print("   Please set your API key in the .env file")
+        print("   Get your key from: https://aistudio.google.com/app/apikey")
+        return False
+    if len(api_key) < 20:
+        print("❌ Error: API key appears to be invalid (too short)")
+        return False
+    return True
+
+def parse_arguments():
+    """Parse command line arguments"""
+    parser = argparse.ArgumentParser(
+        description="HMM Container Tracking Automation - AI-powered web automation",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python main.py                                          # Interactive mode
+  python main.py -i                                       # Explicit interactive mode
+  python main.py --url "https://hmm21.com" --objective "Track HAMA58949900"
+  python main.py -v --url "seacargotracking.net" --objective "Find container status"
+        """
+    )
+    
+    parser.add_argument("--url", 
+                        help="Target website URL (can be domain only)")
+    parser.add_argument("--objective", 
+                        help="What you want to accomplish (e.g., 'Track container HAMA58949900')")
+    parser.add_argument("-i", "--interactive", 
+                        action="store_true",
+                        help="Run in interactive chatbot mode")
+    parser.add_argument("-v", "--verbose", 
+                        action="store_true",
+                        help="Enable verbose logging and output")
+    
+    return parser.parse_args()
 
 def main():
     """Main entry point"""
-    # Set up logging
-    logging.basicConfig(
-        level=logging.INFO, 
-        format='%(asctime)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.FileHandler('automation.log'),
-            logging.StreamHandler(sys.stdout)
-        ]
-    )
+    args = parse_arguments()
     
-    # Check for CLI mode (backward compatibility)
-    if len(sys.argv) > 1:
-        print("🔄 CLI mode detected - switching to chatbot mode for better experience!")
-        time.sleep(2)
+    # Validate API key first
+    if not validate_api_key():
+        sys.exit(1)
     
-    # Start chatbot
-    chatbot = WebAutomationChatbot()
+    # Initialize chatbot
+    chatbot = WebAutomationChatbot(verbose=args.verbose)
+    
     try:
-        chatbot.chat_loop()
+        # Determine mode of operation
+        if args.interactive or (not args.url and not args.objective):
+            # Interactive mode (default if no arguments provided)
+            if args.verbose:
+                print("🔄 Starting interactive mode")
+            chatbot.chat_loop()
+        else:
+            # CLI mode with specific URL and objective
+            if not args.url:
+                print("❌ Error: --url is required when not in interactive mode")
+                print("   Use -i for interactive mode, or provide both --url and --objective")
+                sys.exit(1)
+            if not args.objective:
+                print("❌ Error: --objective is required when not in interactive mode")
+                print("   Use -i for interactive mode, or provide both --url and --objective")
+                sys.exit(1)
+            
+            if args.verbose:
+                print("🔄 Starting CLI mode")
+            
+            # Run single automation
+            result = chatbot.run_single_automation(args.url, args.objective)
+            
+            # Display result
+            if result.get("error"):
+                print(f"❌ {result['error']}")
+                sys.exit(1)
+            else:
+                response = chatbot.format_response(result)
+                print(response)
+                
+                # Also output raw JSON if verbose
+                if args.verbose:
+                    print(f"\n📋 Raw result: {json.dumps(result, indent=2)}")
+                    
+    except KeyboardInterrupt:
+        print("\n👋 Goodbye!")
     except Exception as e:
         print(f"💥 Fatal error: {e}")
+        if args.verbose:
+            logging.error("Fatal error in main", exc_info=True)
+        sys.exit(1)
     finally:
         chatbot.cleanup()
 

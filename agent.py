@@ -142,16 +142,34 @@ class Agent:
                 contents=prompt,
                 config={"response_mime_type": "application/json"},
             )
+            
+            if not response or not response.text:
+                raise ValueError("Empty response from API")
+                
             plan_data = json.loads(response.text)
             generated_plan = plan_data.get("plan", [])
             
+            if not generated_plan:
+                logging.warning("Generated plan is empty")
+                return {"plan": []}
+            
             # Optionally save the generated plan for future use
-            if generated_plan and len(generated_plan) > 1:  # Only save non-trivial plans
+            if len(generated_plan) > 1:  # Only save non-trivial plans
                 self._save_generated_plan(current_domain, generated_plan, state["objective"])
             
             return {"plan": generated_plan}
+        except json.JSONDecodeError as e:
+            logging.error(f"Failed to parse JSON response from API: {e}")
+            logging.error(f"Raw response: {response.text if 'response' in locals() else 'No response'}")
+            return {"plan": []}
         except Exception as e:
-            logging.error(f"Planner failed to generate a plan: {e}", exc_info=True)
+            error_msg = str(e).lower()
+            if "api key" in error_msg or "unauthorized" in error_msg:
+                logging.error("API key error - please check your Google API key configuration")
+            elif "quota" in error_msg or "rate limit" in error_msg:
+                logging.error("API quota/rate limit exceeded - please try again later")
+            else:
+                logging.error(f"Planner failed to generate a plan: {e}", exc_info=True)
             return {"plan": []}
     
     def _save_generated_plan(self, domain: str, plan: List[Dict], objective: str):
@@ -391,6 +409,10 @@ class Agent:
                         contents=prompt,
                         config={"response_mime_type": "application/json"}
                     )
+                    
+                    if not response or not response.text:
+                        raise ValueError("Empty response from API")
+                    
                     final_data = json.loads(response.text)
                     logging.info(f"✅ Strategy {strategy} successful! Extracted: {json.dumps(final_data, indent=2)}")
                     return {"final_data": final_data}
@@ -515,4 +537,22 @@ class Agent:
         return ""
 
 def create_agent():
-    return Agent()
+    """Create and validate agent with API key check"""
+    try:
+        # Test API key by making a simple call
+        test_client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+        
+        # Quick validation call
+        test_response = test_client.models.list()
+        if not test_response:
+            raise ValueError("API key validation failed - no models accessible")
+        
+        return Agent()
+    except Exception as e:
+        error_msg = str(e).lower()
+        if "api key" in error_msg or "unauthorized" in error_msg:
+            raise ValueError("Invalid Google API key. Please check your .env file configuration.")
+        elif "quota" in error_msg or "rate limit" in error_msg:
+            raise ValueError("API quota exceeded. Please check your Google Cloud billing and quotas.")
+        else:
+            raise ValueError(f"Failed to initialize agent: {e}")

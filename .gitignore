@@ -11,6 +11,8 @@
 !requirements.txt
 !.gitignore
 !plans.json
+!setup.py
+!test_installation.py
 
 # Keep user_data directory but ignore its contents except the directory itself
 user_data/
