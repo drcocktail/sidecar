@@ -33,17 +33,15 @@ This solution demonstrates:
    python3 setup.py
    ```
 
-   This script will automatically:
+   The setup script will:
    - ✅ Check Python version compatibility (3.8+)
    - ✅ Install all required dependencies
    - ✅ Install Playwright and Chromium browser
-   - ✅ Create `.env` file template
+   - ✅ **Prompt you for your Google API key interactively**
+   - ✅ Create `.env` file with your API key
    - ✅ Set up directory structure
 
-3. **Configure your API key:**
-   - Edit the generated `.env` file
-   - Replace `your_gemini_api_key_here` with your actual Google API key
-   - Get your key from: [Google AI Studio](https://aistudio.google.com/app/apikey)
+   **🔑 API Key Setup:** The script will guide you through getting your free API key from [Google AI Studio](https://aistudio.google.com/app/apikey)
 
 ### Manual Installation (Alternative)
 
