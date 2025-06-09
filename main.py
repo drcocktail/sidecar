@@ -1,183 +1,263 @@
 # main.py
 import os
 import logging
-from playwright.sync_api import sync_playwright, Page, expect
+import sys
+from playwright.sync_api import sync_playwright, Page
 from agent import create_agent
 from dotenv import load_dotenv
-import re
 import json
+import time
+import random
+import re
 
 load_dotenv()
 
-# --- Constants ---
-START_URLS = [
-    "https://www.hmm21.com/company.do"
-]
-OBJECTIVE = "Find the tracking details for the HMM container 'HAMA58949900'."
-MAX_ATTEMPTS = 1
-
-LOG_LEVEL = logging.INFO
-# ---
-
-def main():
-    """
-    Main function to run the web automation agent.
-    It will now try each URL in START_URLS until it finds a result.
-    """
-    logging.basicConfig(level=LOG_LEVEL, format='%(asctime)s - %(levelname)s - %(message)s')
-
-    try:
-        agent = create_agent()
-    except ValueError as e:
-        logging.critical(e)
-        return
-
-    with sync_playwright() as p:
-        import time, random
-        # Use Chrome with aggressive anti-detection measures
+class WebAutomationChatbot:
+    def __init__(self):
+        self.playwright = None
+        self.context = None
+        self.page = None
+        self.current_url = None
+        try:
+            self.agent = create_agent()
+            # Optional: Log successful agent creation if logging is integrated here
+            # logging.info("AI agent initialized successfully.")
+        except Exception as e:
+            print(f"❌ Critical error: Failed to initialize the AI agent: {e}")
+            # logging.error(f"Failed to initialize AI agent: {e}", exc_info=True)
+            self.agent = None
+        
+    def setup_browser(self):
+        """Initialize browser with optimized settings for speed"""
+        if self.playwright:
+            return  # Already set up
+            
+        self.playwright = sync_playwright().__enter__()
         user_data_dir = f"/tmp/playwright_chrome_data_{int(time.time())}"
         
-        context = p.chromium.launch_persistent_context(
+        # Optimized browser settings for speed
+        self.context = self.playwright.chromium.launch_persistent_context(
             user_data_dir,
-            headless=True,
+            headless=False,  # Keep headless=False as requested
             ignore_https_errors=True,
             ignore_default_args=["--enable-automation", "--enable-blink-features=AutomationControlled"],
             args=[
                 "--disable-http2",
-                "--disable-quic", 
-                "--disable-dev-shm-usage",
-                "--disable-gpu",
+                "--disable-dev-shm-usage", 
                 "--no-sandbox",
                 "--disable-web-security",
-                "--disable-features=VizDisplayCompositor",
                 "--disable-extensions",
                 "--disable-plugins",
-                "--disable-images", 
-                "--disable-javascript-harmony-shipping",
-                "--disable-ipc-flooding-protection",
                 "--disable-background-networking",
-                "--disable-background-timer-throttling",
-                "--disable-renderer-backgrounding",
-                "--disable-backgrounding-occluded-windows",
                 "--disable-client-side-phishing-detection",
-                "--disable-component-extensions-with-background-pages",
                 "--disable-default-apps",
-                "--disable-hang-monitor",
-                "--disable-prompt-on-repost",
                 "--disable-sync",
-                "--metrics-recording-only",
                 "--no-first-run",
-                "--safebrowsing-disable-auto-update",
-                "--password-store=basic",
-                "--use-mock-keychain",
                 "--disable-blink-features=AutomationControlled",
-                "--disable-features=TranslateUI",
-                "--disable-field-trial-config",
                 "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ],
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             viewport={"width": 1366, "height": 768},
             locale="en-US",
-            timezone_id="America/New_York",
             extra_http_headers={
                 "Accept-Language": "en-US,en;q=0.9",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-                "Accept-Encoding": "gzip, deflate, br",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Cache-Control": "no-cache",
-                "Pragma": "no-cache",
-                "Sec-CH-UA": '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-                "Sec-CH-UA-Mobile": "?0",
-                "Sec-CH-UA-Platform": '"macOS"',
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "none",
-                "Sec-Fetch-User": "?1",
-                "Upgrade-Insecure-Requests": "1",
             },
         )
-        page = context.new_page()
-        page.set_default_timeout(180000)
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(60000)  # Increased for stability
         
-        # Add stealth JavaScript to mask automation
-        page.add_init_script("""
-        // Remove webdriver property
-        Object.defineProperty(navigator, 'webdriver', {
-            get: () => undefined,
-        });
-        
-        // Mock plugins
-        Object.defineProperty(navigator, 'plugins', {
-            get: () => [1, 2, 3, 4, 5],
-        });
-        
-        // Mock languages
-        Object.defineProperty(navigator, 'languages', {
-            get: () => ['en-US', 'en'],
-        });
-        
-        // Mock chrome
-        window.chrome = {
-            runtime: {},
-        };
-        
-        // Mock permissions
-        const originalQuery = window.navigator.permissions.query;
-        window.navigator.permissions.query = (parameters) => (
-            parameters.name === 'notifications' ?
-                Promise.resolve({ state: Notification.permission }) :
-                originalQuery(parameters)
-        );
+        # Minimal stealth script for speed
+        self.page.add_init_script("""
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
         """)
 
-        final_result = None
-        for i, start_url in enumerate(START_URLS):
-            try:
-                logging.info(f"▶️ Starting Attempt #{i+1} at URL: {start_url}")
-                # Add initial random delay to avoid looking like a bot
-                initial_delay = random.uniform(2, 5)
-                logging.info(f"Waiting {initial_delay:.1f} seconds before navigation...")
-                time.sleep(initial_delay)
-                
-                # Retry navigation with exponential backoff
-                max_retries = 3
-                for retry in range(max_retries):
-                    try:
-                        page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
-                        logging.info("✅ Navigation successful")
-                        break
-                    except Exception as nav_error:
-                        if retry < max_retries - 1:
-                            retry_delay = (2 ** retry) * random.uniform(1, 2)
-                            logging.warning(f"Navigation failed (attempt {retry + 1}/{max_retries}): {nav_error}")
-                            logging.info(f"Retrying in {retry_delay:.1f} seconds...")
-                            time.sleep(retry_delay)
-                        else:
-                            raise nav_error
-                
-                # The agent's run method will now signal completion or failure
-                result = agent.run(page, OBJECTIVE)
-                
-                # Check for a valid, non-error result
-                if result and not result.get("error"):
-                    logging.info(f"✅ Success! Final Result Found on {start_url}:")
-                    logging.info(json.dumps(result, indent=2))
-                    final_result = result
-                    break # Exit the loop on success
-                else:
-                    logging.warning(f"❌ Attempt on {start_url} was a dud. Reason: {result.get('error', 'No details provided.')}")
-                    if i < len(START_URLS) - 1:
-                        logging.info(f"↪️ Backtracking to try next URL...")
-                    
-            except Exception as e:
-                logging.error(f"❌ An unrecoverable error occurred on {start_url}: {e}", exc_info=True)
-                page.screenshot(path=f"logs/error_screenshot_{i+1}.png")
-                if i < len(START_URLS) - 1:
-                    logging.info(f"↪️ Backtracking to try next URL...")
+    def extract_url_from_query(self, query):
+        """Extract URL from natural language query"""
+        # Look for URLs in the query
+        url_pattern = r'https?://[^\s]+'
+        urls = re.findall(url_pattern, query)
+        if urls:
+            return urls[0]
         
-        if not final_result:
-            logging.warning("💥 Agent failed to find the result on any of the provided paths.")
+        # Look for common domain patterns
+        domain_patterns = [
+            r'(?:on|from|at)\s+([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})',
+            r'([a-zA-Z0-9.-]+\.com)',
+            r'([a-zA-Z0-9.-]+\.org)',
+            r'([a-zA-Z0-9.-]+\.net)',
+        ]
+        
+        for pattern in domain_patterns:
+            matches = re.findall(pattern, query.lower())
+            if matches:
+                domain = matches[0]
+                if not domain.startswith('http'):
+                    return f"https://{domain}"
+                return domain
+        
+        # Default to HMM if tracking container numbers are mentioned
+        if re.search(r'\b[A-Z]{4}\d{7,8}\b', query):
+            return "https://www.hmm21.com/company.do"
+        
+        return None
 
-        context.close()
+    def format_response(self, result):
+        """Convert JSON result to natural language response"""
+        if not result or result.get("error"):
+            error_msg = result.get("error", "Unknown error occurred") if result else "No result returned"
+            return f"❌ I encountered an issue: {error_msg}"
+        
+        # Check if it's tracking data
+        if "container_number" in result:
+            container = result.get("container_number", "Unknown")
+            status = result.get("status", "Unknown")
+            location = result.get("location", "Not specified")
+            
+            response = f"🚢 **Container Tracking Results**\n\n"
+            response += f"📦 **Container:** {container}\n"
+            response += f"📍 **Status:** {status}\n"
+            
+            if location and location != "Not specified":
+                response += f"🌍 **Location:** {location}\n"
+            
+            events = result.get("events", [])
+            if events:
+                response += f"\n📋 **Tracking Events:**\n"
+                for i, event in enumerate(events, 1):
+                    date = event.get("date", "Unknown date")
+                    desc = event.get("description", "No description")
+                    response += f"   {i}. **{date}** - {desc}\n"
+            
+            return response
+        
+        # Generic response for other types of data
+        response = "✅ **Information Found:**\n\n"
+        for key, value in result.items():
+            if key not in ["error"]:
+                formatted_key = key.replace("_", " ").title()
+                response += f"**{formatted_key:}** {value}\n"
+        
+        return response
+
+    def chat_loop(self):
+        """Main chatbot conversation loop"""
+        print("🤖 Web Automation Assistant")
+        print("=" * 60)
+        print("I can help you extract information from websites!")
+        print("Just tell me what you want to find and where to look.")
+        print("Type 'quit' or 'exit' to stop.\\n")
+
+        if not self.agent:
+            print("❌ The AI agent could not be initialized. The chatbot cannot start.")
+            return
+
+        # Agent initialization moved to __init__
+        # try:
+        #     self.agent = create_agent()
+        # except ValueError as e:
+        #     print(f"❌ Failed to initialize agent: {e}")
+        #     return
+
+        while True:
+            try:
+                # Get user input
+                query = input("💬 You: ").strip()
+                
+                if query.lower() in ['quit', 'exit', 'bye', 'goodbye']:
+                    print("👋 Goodbye! Thanks for using the Web Automation Assistant!")
+                    break
+                
+                if not query:
+                    print("🤔 Please tell me what you'd like me to find!")
+                    continue
+
+                print(f"\n🔍 Processing: {query}")
+                
+                # Extract URL from query
+                url = self.extract_url_from_query(query)
+                if not url:
+                    print("❓ I couldn't find a website URL in your request.")
+                    url = input("   Please provide the website URL: ").strip()
+                    if not url:
+                        continue
+
+                # Setup browser if needed
+                self.setup_browser()
+                
+                print(f"🌐 Navigating to: {url}")
+                
+                # Navigate with minimal delay
+                start_time = time.time()
+                try:
+                    # Shorter initial delay for speed
+                    delay = random.uniform(0.5, 1)
+                    time.sleep(delay)
+                    
+                    self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                    self.current_url = url
+                    
+                    # Run the agent
+                    print("🧠 Analyzing page and executing automation...")
+                    result = self.agent.run(self.page, query)
+                    
+                    end_time = time.time()
+                    duration = end_time - start_time
+                    
+                    # Format and display response
+                    response = self.format_response(result)
+                    print(f"\n🤖 Assistant: {response}")
+                    print(f"\n⏱️  Completed in {duration:.1f} seconds")
+                    
+                except Exception as e:
+                    print(f"❌ Error during automation: {e}")
+                    
+            except KeyboardInterrupt:
+                print("\n\n👋 Goodbye!")
+                break
+            except Exception as e:
+                print(f"❌ Unexpected error: {e}")
+                
+        # Cleanup
+        self.cleanup()
+
+    def cleanup(self):
+        """Clean up browser resources"""
+        try:
+            if self.context:
+                self.context.close()
+            if self.playwright:
+                self.playwright.__exit__(None, None, None)
+        except:
+            pass
+
+def main():
+    """Main entry point"""
+    # Set up logging
+    logging.basicConfig(
+        level=logging.INFO, 
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler('automation.log'),
+            logging.StreamHandler(sys.stdout)
+        ]
+    )
+    
+    # Check for CLI mode (backward compatibility)
+    if len(sys.argv) > 1:
+        print("🔄 CLI mode detected - switching to chatbot mode for better experience!")
+        time.sleep(2)
+    
+    # Start chatbot
+    chatbot = WebAutomationChatbot()
+    try:
+        chatbot.chat_loop()
+    except Exception as e:
+        print(f"💥 Fatal error: {e}")
+    finally:
+        chatbot.cleanup()
 
 if __name__ == "__main__":
-    main() 
+    main()

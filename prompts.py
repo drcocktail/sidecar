@@ -4,6 +4,7 @@ HTML_PLANNER_PROMPT = """
 You are an expert web automation developer. Your task is to create a robust, step-by-step execution plan to achieve a user's objective on a given webpage, based on its full HTML content.
 
 **Objective:** {objective}
+**Website:** {website_domain}
 **Tracking Number:** {tracking_number}
 
 **HTML Content:**
@@ -17,16 +18,15 @@ You are an expert web automation developer. Your task is to create a robust, ste
 2.  **Create a Plan:** Formulate a sequence of actions as a JSON plan. The available tools are `click`, `type`, and `extract`. The `extract` tool is a special signal to stop execution and parse the final page content; it takes no arguments.
 3.  **Use Robust Selectors:**
     *   You **MUST** use CSS selectors.
-    *   Prioritize selectors that are unique and stable, such as those with IDs (e.g., `#tnt-id-area`).
-    *   For text-based elements, use the `:has-text()` pseudo-class (e.g., `li:has-text('Track & Trace')`).
+    *   Prioritize selectors that are unique and stable, such as those with IDs.
+    *   For text-based elements, use the `:has-text()` pseudo-class when needed.
+    *   Avoid fragile selectors like complex nth-child patterns.
 
-4.  **Critical Rules for HMM Website:**
-    *   Your primary goal is to get the tracking details for the number provided.
-    *   **The tracking number for this task is a B/L Number.**
-    *   First, click the "Track & Trace" tab in the main eservice section: `div.background_navy li:has-text('Track & Trace')`.
-    *   The "B/L No." radio button is already selected by default.
-    *   The text input for the tracking number has ID: `#selectTnt`.
-    *   The search button uses onclick: `button[onclick*='gotoTrkNTrc']`.
+4.  **General Guidelines:**
+    *   Look for forms, input fields, and buttons related to tracking, search, or the objective.
+    *   If you see multiple tabs or sections, identify which one is relevant to the objective.
+    *   For tracking websites, look for fields that accept tracking numbers, container numbers, or similar identifiers.
+    *   Always end your plan with the `extract` tool to capture the final results.
 
 5.  **Response Format:** Your response **MUST** be a JSON object containing a `plan` which is a list of dictionaries. Each dictionary represents one action.
 
@@ -37,20 +37,20 @@ You are an expert web automation developer. Your task is to create a robust, ste
     {{
       "tool": "click",
       "args": {{
-        "selector": "div.background_navy li:has-text('Track & Trace')"
+        "selector": "button:has-text('Track')"
       }}
     }},
     {{
       "tool": "type",
       "args": {{
-        "selector": "#selectTnt",
+        "selector": "#tracking-input",
         "text": "{tracking_number}"
       }}
     }},
     {{
       "tool": "click",
       "args": {{
-        "selector": "button[onclick*='gotoTrkNTrc']"
+        "selector": "button[type='submit']"
       }}
     }},
     {{

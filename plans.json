@@ -1,0 +1,36 @@
+{
+  "hmm21.com": {
+    "name": "HMM Container Tracking",
+    "description": "Plan for tracking containers on HMM website",
+    "plan": [
+      {
+        "tool": "click",
+        "args": {
+          "selector": "div.background_navy li:has-text('Track & Trace')"
+        }
+      },
+      {
+        "tool": "type",
+        "args": {
+          "selector": "#selectTnt",
+          "text": "{tracking_number}"
+        }
+      },
+      {
+        "tool": "click", 
+        "args": {
+          "selector": "button[onclick*='gotoTrkNTrc']"
+        }
+      },
+      {
+        "tool": "extract"
+      }
+    ],
+    "tracking_number_patterns": [
+      "\\b[A-Z]{4}\\d{8}\\b",
+      "\\b[A-Z]{3}\\d{8}\\b", 
+      "\\b[A-Z]{4}\\d{7}\\b",
+      "\\b[A-Z0-9]{10,15}\\b"
+    ]
+  }
+} 

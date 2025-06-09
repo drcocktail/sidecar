@@ -4,6 +4,8 @@ import os
 import json
 import logging
 import time
+import re
+from urllib.parse import urlparse
 from google import genai
 from langgraph.graph import StateGraph, END
 from typing import TypedDict, List, Dict, Any
@@ -28,8 +30,10 @@ class AgentState(TypedDict):
     final_data: Dict[str, Any]
 
 class Agent:
-    def __init__(self):
+    def __init__(self, plans_file="plans.json"):
         self.client = client
+        self.plans_file = plans_file
+        self.plans = self._load_plans()
         workflow = StateGraph(AgentState)
 
         workflow.add_node("loader", self._loader_node)
@@ -57,6 +61,41 @@ class Agent:
 
         self.graph = workflow.compile()
 
+    def _load_plans(self):
+        """Load stored plans from JSON file"""
+        try:
+            if os.path.exists(self.plans_file):
+                with open(self.plans_file, 'r') as f:
+                    return json.load(f)
+            return {}
+        except Exception as e:
+            logging.warning(f"Could not load plans file: {e}")
+            return {}
+    
+    def _save_plans(self):
+        """Save plans to JSON file"""
+        try:
+            with open(self.plans_file, 'w') as f:
+                json.dump(self.plans, f, indent=2)
+        except Exception as e:
+            logging.error(f"Could not save plans file: {e}")
+    
+    def _get_domain_from_url(self, url):
+        """Extract domain from URL"""
+        try:
+            parsed = urlparse(url)
+            return parsed.netloc.replace('www.', '')
+        except:
+            return url
+    
+    def _extract_tracking_number_with_patterns(self, objective: str, patterns: List[str]) -> str:
+        """Extract tracking number using domain-specific patterns"""
+        for pattern in patterns:
+            match = re.search(pattern, objective.upper())
+            if match:
+                return match.group()
+        return ""
+
     def _loader_node(self, state: AgentState):
         logging.info("--- Loading page HTML ---")
         try:
@@ -67,6 +106,25 @@ class Agent:
             return {"html_content": ""}
 
     def _planner_node(self, state: AgentState):
+        current_domain = self._get_domain_from_url(state["page"].url)
+        
+        # Check if we have a stored plan for this domain
+        if current_domain in self.plans:
+            logging.info(f"--- Using stored plan for {current_domain} ---")
+            stored_plan = self.plans[current_domain]["plan"]
+            # Replace tracking number placeholder in stored plan
+            plan_with_tracking = []
+            for action in stored_plan:
+                action_copy = action.copy()
+                if action_copy.get("tool") == "type" and "args" in action_copy:
+                    if "{tracking_number}" in str(action_copy["args"]):
+                        action_copy["args"] = json.loads(
+                            json.dumps(action_copy["args"]).replace("{tracking_number}", state["tracking_number"])
+                        )
+                plan_with_tracking.append(action_copy)
+            return {"plan": plan_with_tracking}
+        
+        # No stored plan, generate new one
         logging.info("--- Planning a new execution path based on full HTML ---")
         if not state["html_content"]:
             logging.error("Planner called with no HTML content.")
@@ -74,6 +132,7 @@ class Agent:
 
         prompt = prompts.HTML_PLANNER_PROMPT.format(
             objective=state["objective"],
+            website_domain=current_domain,
             tracking_number=state["tracking_number"],
             html_content=state["html_content"]
         )
@@ -84,10 +143,36 @@ class Agent:
                 config={"response_mime_type": "application/json"},
             )
             plan_data = json.loads(response.text)
-            return {"plan": plan_data.get("plan", [])}
+            generated_plan = plan_data.get("plan", [])
+            
+            # Optionally save the generated plan for future use
+            if generated_plan and len(generated_plan) > 1:  # Only save non-trivial plans
+                self._save_generated_plan(current_domain, generated_plan, state["objective"])
+            
+            return {"plan": generated_plan}
         except Exception as e:
             logging.error(f"Planner failed to generate a plan: {e}", exc_info=True)
             return {"plan": []}
+    
+    def _save_generated_plan(self, domain: str, plan: List[Dict], objective: str):
+        """Save a successfully generated plan for future use"""
+        try:
+            if domain not in self.plans:
+                self.plans[domain] = {
+                    "name": f"Auto-generated plan for {domain}",
+                    "description": f"Generated from objective: {objective}",
+                    "plan": plan,
+                    "tracking_number_patterns": [
+                        "\\b[A-Z]{4}\\d{8}\\b",
+                        "\\b[A-Z]{3}\\d{8}\\b", 
+                        "\\b[A-Z]{4}\\d{7}\\b",
+                        "\\b[A-Z0-9]{10,15}\\b"
+                    ]
+                }
+                self._save_plans()
+                logging.info(f"Saved new plan for {domain}")
+        except Exception as e:
+            logging.warning(f"Could not save generated plan: {e}")
 
     def _executor_node(self, state: AgentState):
         if not state.get("plan"):
@@ -96,7 +181,7 @@ class Agent:
 
         # Add random delay to appear more human-like
         import random
-        delay = random.uniform(1, 3)  # 1-3 second random delay
+        delay = random.uniform(0.5, 1)  # 0.5-1 second random delay
         state["page"].wait_for_timeout(int(delay * 1000))
 
         action = state["plan"][0]
@@ -126,18 +211,22 @@ class Agent:
                 if not element:
                     raise ValueError(f"Could not find element with selector: {selector}")
                 element.fill(state["tracking_number"])
-                logging.info(f"Waiting for 3 seconds after typing...")
-                state["page"].wait_for_timeout(3000)
+                logging.info(f"Waiting for 1 second after typing...")
+                state["page"].wait_for_timeout(1000)
             elif tool == "click":
                 selector = args["selector"]
                 # Wait for the element to be visible before clicking
-                state["page"].wait_for_selector(selector, state="visible", timeout=30000)
+                state["page"].wait_for_selector(selector, state="visible", timeout=10000)
                 element = state["page"].query_selector(selector)
                 if not element:
                     raise ValueError(f"Could not find element with selector: {selector}")
-                element.click(force=True)
-                logging.info("Waiting for 3 seconds after click...")
-                state["page"].wait_for_timeout(3000)
+                # For search buttons that trigger navigation, disable navigation waiting
+                if "gotoTrkNTrc" in selector:
+                    element.click(force=True, no_wait_after=True)
+                else:
+                    element.click(force=True, timeout=15000)
+                logging.info("Waiting for 1 second after click...")
+                state["page"].wait_for_timeout(1000)
                 
                 # Special handling for search button click - wait for results page to load
                 if "tracktace button" in selector or "gotoTrkNTrc" in selector:
@@ -153,17 +242,26 @@ class Agent:
                     try:
                         # Wait for the navigation to complete with multiple strategies
                         logging.info("Strategy 1: Waiting for navigation...")
-                        state["page"].wait_for_load_state("domcontentloaded", timeout=30000)
+                        state["page"].wait_for_load_state("domcontentloaded", timeout=8000)
                         
                         current_url = state["page"].url
                         logging.info(f"Current URL after search: {current_url}")
                         
                         # Strategy 2: If we're still on the original page, wait longer
-                        if "search/index.do" not in current_url:
+                        if "search/index.do" not in current_url and "trackNTrace" not in current_url:
                             logging.info("Strategy 2: Still on original page, waiting for redirect...")
-                            state["page"].wait_for_url("**/search/index.do**", timeout=30000)
-                            current_url = state["page"].url
-                            logging.info(f"Redirected to: {current_url}")
+                            try:
+                                state["page"].wait_for_url("**/search/index.do**", timeout=5000)
+                                current_url = state["page"].url
+                                logging.info(f"Redirected to: {current_url}")
+                            except:
+                                # Try waiting for trackNTrace URL instead
+                                try:
+                                    state["page"].wait_for_url("**/trackNTrace/**", timeout=5000)
+                                    current_url = state["page"].url
+                                    logging.info(f"Redirected to tracking page: {current_url}")
+                                except:
+                                    logging.warning("No redirect detected, continuing with current page")
                         
                         # Strategy 3: Handle HTTP/HTTPS issues
                         if current_url.startswith("http://"):
@@ -171,16 +269,16 @@ class Agent:
                             https_url = current_url.replace("http://", "https://")
                             logging.info(f"Attempting HTTPS: {https_url}")
                             try:
-                                state["page"].goto(https_url, wait_until="domcontentloaded", timeout=30000)
+                                state["page"].goto(https_url, wait_until="domcontentloaded", timeout=10000)
                                 logging.info("✅ HTTPS conversion successful")
                             except Exception as https_error:
                                 logging.info(f"HTTPS failed, trying original HTTP: {https_error}")
                                 # Go back to the HTTP version
-                                state["page"].goto(current_url, wait_until="domcontentloaded", timeout=30000)
+                                state["page"].goto(current_url, wait_until="domcontentloaded", timeout=10000)
                         
                         # Strategy 4: Wait for actual content to load
                         logging.info("Strategy 4: Waiting for content to stabilize...")
-                        state["page"].wait_for_timeout(8000)
+                        state["page"].wait_for_timeout(500)  # Reduced from 1s to 0.5s
                         
                         # Strategy 5: Check if page is actually loaded with content
                         try:
@@ -236,7 +334,15 @@ class Agent:
                 # Strategy-specific handling
                 if strategy == 1:
                     logging.info("Strategy 1: Direct content extraction")
-                    page_content = tools.get_page_content_summary(state["page"])
+                    # Add a small delay to ensure page stability
+                    try:
+                        state["page"].wait_for_timeout(500)
+                        # Check if page is still alive before extracting
+                        state["page"].url  # This will throw if page is closed
+                        page_content = tools.get_page_content_summary(state["page"])
+                    except Exception as stability_error:
+                        logging.warning(f"Page stability check failed: {stability_error}")
+                        page_content = "Page became unstable during extraction"
                     
                 elif strategy == 2:
                     logging.info("Strategy 2: Screenshot + content extraction")
@@ -336,9 +442,11 @@ class Agent:
         page.on("request", log_request)
         page.on("response", log_response)
 
-        tracking_number = self._extract_tracking_number(objective)
+        tracking_number = self._extract_tracking_number(objective, page.url)
         if not tracking_number:
-            return {"error": "Could not extract a valid tracking number from the objective."}
+            # For non-tracking objectives, use a placeholder
+            tracking_number = "PLACEHOLDER"
+            logging.info("No tracking number found, using placeholder for general automation")
         
         initial_state = AgentState(
             page=page,
@@ -353,8 +461,12 @@ class Agent:
         try:
             result_state = self.graph.invoke(initial_state, {"recursion_limit": 50})
         finally:
-            page.remove_listener("request", log_request)
-            page.remove_listener("response", log_response)
+            # Safe cleanup of listeners
+            try:
+                page.remove_listener("request", log_request)
+                page.remove_listener("response", log_response)
+            except Exception as cleanup_error:
+                logging.warning(f"Error during listener cleanup: {cleanup_error}")
 
         final_data = result_state.get("final_data", {})
         if not final_data or final_data.get("error"):
@@ -364,14 +476,41 @@ class Agent:
         logging.info("✅ Agent finished successfully.")
         return final_data
 
-    def _extract_tracking_number(self, objective: str) -> str:
-        import re
-        patterns = [r'\b[A-Z]{4}\d{8}\b', r'\b[A-Z]{3}\d{8}\b', r'\b[A-Z]{4}\d{7}\b', r'\b[A-Z0-9]{10,15}\b']
-        for pattern in patterns:
+    def _extract_tracking_number(self, objective: str, page_url: str = None) -> str:
+        # Try domain-specific patterns first
+        if page_url:
+            domain = self._get_domain_from_url(page_url)
+            if domain in self.plans and "tracking_number_patterns" in self.plans[domain]:
+                patterns = self.plans[domain]["tracking_number_patterns"]
+                tracking_number = self._extract_tracking_number_with_patterns(objective, patterns)
+                if tracking_number:
+                    logging.info(f"Extracted tracking number using {domain} patterns: {tracking_number}")
+                    return tracking_number
+        
+        # Fallback to default patterns (more flexible)
+        default_patterns = [
+            r'\b[A-Z]{4}\d{8}\b',      # ABCD12345678
+            r'\b[A-Z]{3}\d{8}\b',      # ABC12345678  
+            r'\b[A-Z]{4}\d{7}\b',      # ABCD1234567
+            r'\b[A-Z0-9]{10,15}\b',    # Mixed alphanumeric
+            r'\b[A-Z]{3}\d{6}\b',      # ABC123456
+            r'\b\d{10,15}\b',          # Pure numeric
+            r'\b[A-Z]+\d+\b'           # Any letters followed by numbers
+        ]
+        tracking_number = self._extract_tracking_number_with_patterns(objective, default_patterns)
+        if tracking_number:
+            logging.info(f"Extracted tracking number using default patterns: {tracking_number}")
+            return tracking_number
+        
+        # If no patterns match, try to extract any alphanumeric sequence that looks like an identifier
+        simple_patterns = [r'\b[A-Z0-9]{6,}\b', r'\b\w+\d+\w*\b']
+        for pattern in simple_patterns:
             match = re.search(pattern, objective.upper())
             if match:
-                logging.info(f"Extracted tracking number: {match.group()}")
-                return match.group()
+                result = match.group()
+                logging.info(f"Extracted identifier using flexible pattern: {result}")
+                return result
+                
         logging.warning("No tracking number found in objective.")
         return ""
 

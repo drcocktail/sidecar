@@ -1,5 +1,17 @@
-error_screenshot.png
-hmm_page.html
-inspector.py
-/logs
-/__pycache__
+# Ignore everything
+*
+
+# But keep these essential files
+!user_data/
+!agent.py
+!main.py
+!prompts.py
+!tools.py
+!README.md
+!requirements.txt
+!.gitignore
+!plans.json
+
+# Keep user_data directory but ignore its contents except the directory itself
+user_data/*
+!user_data/.gitkeep
