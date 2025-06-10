@@ -261,10 +261,14 @@ class WebAutomationChatbot:
             except KeyboardInterrupt:
                 print("\n\n👋 Goodbye!")
                 break
+            except EOFError:
+                print("\n\n👋 Input stream closed. Goodbye!")
+                break
             except Exception as e:
                 print(f"❌ Unexpected error: {e}")
                 if self.verbose:
                     logging.error("Unexpected error in chat loop", exc_info=True)
+                break
                 
         # Cleanup
         self.cleanup()
