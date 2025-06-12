@@ -32,5 +32,73 @@
       "\\b[A-Z]{4}\\d{7}\\b",
       "\\b[A-Z0-9]{10,15}\\b"
     ]
+  },
+  "seacargotracking.net": {
+    "name": "SeaCargo Tracking - Universal Container Tracking",
+    "description": "Universal tracking portal that redirects to appropriate carrier websites",
+    "plan": [
+      {
+        "tool": "navigate",
+        "args": {
+          "url": "http://www.seacargotracking.net/"
+        }
+      },
+      {
+        "tool": "analyze_carrier_links",
+        "args": {
+          "tracking_number": "{tracking_number}"
+        }
+      },
+      {
+        "tool": "click_carrier_link",
+        "args": {
+          "carrier_detected": "auto"
+        }
+      },
+      {
+        "tool": "extract"
+      }
+    ],
+    "tracking_number_patterns": [
+      "\\b[A-Z]{4}\\d{6,8}\\b",
+      "\\b[A-Z]{2,4}\\d{8,12}\\b",
+      "\\b\\d{8,15}\\b"
+    ],
+    "supported_carriers": [
+      "MAERSK", "MSC", "CMA-CGM", "COSCO", "HAPAG-LLOYD", "ONE", "EVERGREEN", 
+      "YANG MING", "HMM", "ZIM", "APL", "OOCL", "PIL", "ACL", "ANL"
+    ]
+  },
+  "track-trace.com": {
+    "name": "Track-Trace Universal Container Tracking",
+    "description": "Universal tracking service supporting 168+ carriers with direct tracking",
+    "plan": [
+      {
+        "tool": "type",
+        "args": {
+          "selector": "input[name='number']",
+          "text": "{tracking_number}"
+        }
+      },
+      {
+        "tool": "click",
+        "args": {
+          "selector": "#wc-multi-form-button_direct"
+        }
+      },
+      {
+        "tool": "extract"
+      }
+    ],
+    "tracking_number_patterns": [
+      "\\b[A-Z]{4}\\d{7}\\b",
+      "\\b[A-Z]{3}[A-Z0-9]\\d{6,8}\\b",
+      "\\b[A-Z0-9]{10,15}\\b"
+    ],
+    "features": {
+      "auto_carrier_detection": true,
+      "direct_tracking": true,
+      "multiple_options": true
+    }
   }
 } 
