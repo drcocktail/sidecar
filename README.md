@@ -1,6 +1,10 @@
-# 🚢 HMM Container Tracking Automation Solution
+[![Following a container at sea · Plate 11 of 30](https://raw.githubusercontent.com/drcocktail/drcocktail/main/plates/11.png)](https://github.com/drcocktail/drcocktail/blob/main/ATLAS.md)
 
-A sophisticated AI-powered web automation system that uses natural language processing to extract container tracking information from shipping websites without any hardcoded interactions.
+# Sidecar · Container tracking
+
+Track container bookings on shipping sites and save successful steps for the next lookup.
+
+[Watch the demo](demo.mp4) or follow the agent’s decisions in [agent.py](agent.py).
 
 ## 📋 Submission Overview
 
